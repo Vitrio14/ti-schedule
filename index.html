@@ -101,13 +101,35 @@
     </div>
 </div>
 
+<div id="password-unlock-modal">
+    <div class="modal-content">
+        <p style="font-weight:700;color:var(--text-main);font-size:1.1rem;margin-top:0;">🔒 Sblocca numero missione</p>
+        <p style="color:var(--text-muted);font-size:0.9rem;margin:8px 0 16px 0;">Inserisci la password per modificare il numero missione</p>
+        <div class="input-group" style="margin-bottom:8px;text-align:left;">
+            <label>Password</label>
+            <input type="password" id="unlock-password-input" placeholder="Inserisci password" autocomplete="off">
+        </div>
+        <p id="unlock-password-error" style="color:var(--emergency-red);font-size:13px;margin:8px 0 0 0;display:none;font-weight:700;">Password non corretta</p>
+        <div class="modal-btns" style="display:flex;gap:12px;margin-top:22px;">
+            <button style="background:#e2e8f0;flex:1;padding:12px;border-radius:10px;color:var(--text-muted);font-weight:700;" onclick="closeUnlockPassword(false)">Annulla</button>
+            <button style="background:var(--emergency-red);color:white;flex:1;padding:12px;border-radius:10px;font-weight:700;" onclick="closeUnlockPassword(true)">Sblocca</button>
+        </div>
+    </div>
+</div>
+
 <div id="fattura-modal">
     <div class="modal-content large">
         <h3 style="color:var(--emergency-red);margin-top:0;text-align:center;text-transform:uppercase;letter-spacing:1.5px;font-weight:800;font-size:1.2rem;margin-bottom:5px;">Dati Fatturazione</h3>
         <p style="text-align:center;color:var(--text-muted);margin:0 0 20px 0;font-size:0.9rem;">Compila i dati per l'intestatario della ricevuta</p>
         <hr style="border:0;border-top:1px solid var(--border-color);margin-bottom:25px;">
         <div class="row">
-            <div class="input-group"><label>Missione</label><input type="text" id="f-missione" readonly style="background:#e2e8f0;color:var(--text-muted);"></div>
+            <div class="input-group">
+                <label>Missione</label>
+                <div class="missione-lock-row">
+                    <input type="text" id="f-missione" readonly style="background:#e2e8f0;color:var(--text-muted);">
+                    <button type="button" class="btn-lock-missione" onclick="unlockMissioneRicevuta()" title="Sblocca modifica numero missione">🔒</button>
+                </div>
+            </div>
             <div class="input-group"><label>Data</label><input type="date" id="f-data" readonly style="background:#e2e8f0;color:var(--text-muted);"></div>
         </div>
         <div class="input-group"><label>Intestatario Fattura (Richiedente)</label><input type="text" id="f-nome" placeholder="Nome e Cognome"></div>
@@ -215,6 +237,9 @@
 
 <div class="archive-card">
     <div class="section-label">📂 Archivio Trasporti</div>
+    <div class="search-bar-wrap">
+        <input type="text" id="search-trasporti" class="search-input" placeholder="🔍 Cerca per missione, data, sede..." oninput="filterArchiveTable()">
+    </div>
     <div class="archive-scroll">
     <table class="archive-table" id="archiveTable">
         <thead><tr>
@@ -229,11 +254,18 @@
 
 <div class="archive-card">
     <div class="section-label">📑 Archivio Ricevute</div>
+    <div class="search-bar-wrap">
+        <input type="text" id="search-ricevute" class="search-input" placeholder="🔍 Cerca per missione, data, richiedente..." oninput="filterRicevuteTable()">
+    </div>
     <div class="archive-scroll">
     <table class="archive-table" id="ricevuteTable">
         <thead><tr>
-            <th style="width:18%;">Missione</th><th style="width:25%;">Richiedente</th><th style="width:14%;">Metodo</th>
-            <th style="width:18%;">Stato</th><th style="width:25%;text-align:right;">Azioni</th>
+            <th style="width:16%;">Missione</th>
+            <th style="width:14%;">Data</th>
+            <th style="width:22%;">Richiedente</th>
+            <th style="width:12%;">Metodo</th>
+            <th style="width:16%;">Stato</th>
+            <th style="width:20%;text-align:right;">Azioni</th>
         </tr></thead>
         <tbody></tbody>
     </table>

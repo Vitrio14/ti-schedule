@@ -61,6 +61,9 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
     let isSCU = false;
     let currentModalAction = null;
 
+    // Password per sbloccare modifica numero missione nelle ricevute
+    const MISSIONE_UNLOCK_PASSWORD = "Referente2026@";
+
     // Funzioni helper esposte globalmente (necessarie per onclick HTML + usate internamente)
     function showToast(message, type = 'default') {
         const container = document.getElementById('toast-container');
@@ -173,6 +176,7 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
         if (user) {
             overlay.style.display = 'none';
             applyRoleRestrictions(user.email || '');
+            updateLockButtonVisibility();
             if (isFullAccess || isSCU) {
                 loadArchive();
                 if (isFullAccess) {
@@ -183,8 +187,105 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
             overlay.style.display = 'flex';
             isFullAccess = false;
             isSCU = false;
+            updateLockButtonVisibility();
         }
     });
+
+    // --- RICERCA CLIENT-SIDE ---
+    window.filterArchiveTable = function() {
+        const input = document.getElementById('search-trasporti');
+        if (!input) return;
+        const filter = (input.value || '').toLowerCase().trim();
+        const tbody = document.querySelector("#archiveTable tbody");
+        if (!tbody) return;
+        const rows = tbody.querySelectorAll('tr');
+        rows.forEach(row => {
+            const text = row.innerText.toLowerCase();
+            row.style.display = (!filter || text.includes(filter)) ? '' : 'none';
+        });
+    };
+
+    window.filterRicevuteTable = function() {
+        const input = document.getElementById('search-ricevute');
+        if (!input) return;
+        const filter = (input.value || '').toLowerCase().trim();
+        const tbody = document.querySelector("#ricevuteTable tbody");
+        if (!tbody) return;
+        const rows = tbody.querySelectorAll('tr');
+        rows.forEach(row => {
+            const text = row.innerText.toLowerCase();
+            row.style.display = (!filter || text.includes(filter)) ? '' : 'none';
+        });
+    };
+
+    // --- SBLOCCO NUMERO MISSIONE RICEVUTA (solo full access: trasporti@critaranto.it) ---
+    window.unlockMissioneRicevuta = function() {
+        if (!isFullAccess) {
+            showToast("⚠️ Non autorizzato a sbloccare il numero missione", "info");
+            return;
+        }
+        const errEl = document.getElementById('unlock-password-error');
+        const inputEl = document.getElementById('unlock-password-input');
+        if (errEl) errEl.style.display = 'none';
+        if (inputEl) inputEl.value = '';
+        document.getElementById('password-unlock-modal').style.display = 'flex';
+        setTimeout(() => { if (inputEl) inputEl.focus(); }, 100);
+    };
+
+    window.closeUnlockPassword = function(confirmed) {
+        const modal = document.getElementById('password-unlock-modal');
+        const inputEl = document.getElementById('unlock-password-input');
+        const errEl = document.getElementById('unlock-password-error');
+
+        if (!confirmed) {
+            modal.style.display = 'none';
+            if (inputEl) inputEl.value = '';
+            if (errEl) errEl.style.display = 'none';
+            return;
+        }
+
+        const pwd = (inputEl && inputEl.value) ? inputEl.value : '';
+        if (pwd === MISSIONE_UNLOCK_PASSWORD) {
+            modal.style.display = 'none';
+            if (inputEl) inputEl.value = '';
+            if (errEl) errEl.style.display = 'none';
+            const missInput = document.getElementById('f-missione');
+            if (missInput) {
+                missInput.removeAttribute('readonly');
+                missInput.style.background = '#ffffff';
+                missInput.style.color = 'var(--text-main)';
+                missInput.focus();
+                showToast("🔓 Numero missione sbloccato", "success");
+            }
+        } else {
+            if (errEl) errEl.style.display = 'block';
+            if (inputEl) {
+                inputEl.value = '';
+                inputEl.focus();
+            }
+            showToast("❌ Password non corretta", "info");
+        }
+    };
+
+    // Invio nel campo password = conferma
+    document.addEventListener('DOMContentLoaded', () => {
+        const unlockInput = document.getElementById('unlock-password-input');
+        if (unlockInput) {
+            unlockInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    window.closeUnlockPassword(true);
+                }
+            });
+        }
+    });
+
+    function updateLockButtonVisibility() {
+        const lockBtn = document.querySelector('.btn-lock-missione');
+        if (lockBtn) {
+            lockBtn.style.display = isFullAccess ? '' : 'none';
+        }
+    }
 
     // --- GESTIONE FATTURAZIONE (RICEVUTE) ---
     window.toggleFattura = (show) => {
@@ -197,7 +298,14 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
             }
             // Nuova ricevuta (non modifica di una esistente)
             currentRicevutaId = null;
-            document.getElementById('f-missione').value = mainMissione;
+            const missInput = document.getElementById('f-missione');
+            missInput.value = mainMissione;
+            // Ripristina readonly e stile
+            missInput.setAttribute('readonly', 'readonly');
+            missInput.style.background = '#e2e8f0';
+            missInput.style.color = 'var(--text-muted)';
+            updateLockButtonVisibility();
+
             document.getElementById('f-data').value = document.getElementById('data').value;
             document.getElementById('f-prezzo').value = document.getElementById('prezzo').value;
             
@@ -230,22 +338,31 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
             email: document.getElementById('f-email').value,
             cell: document.getElementById('f-cell').value,
             importo: document.getElementById('f-prezzo').value,
-            metodo: document.getElementById('f-pagamento').value,
-            timestamp: new Date()
+            metodo: document.getElementById('f-pagamento').value
+            // NON aggiorniamo timestamp su modifica → ordine cronologico stabile per data
         };
 
         try {
             if (currentRicevutaId) {
                 const existingSnap = await getDoc(doc(db, "ricevute", currentRicevutaId));
-                if (existingSnap.exists() && existingSnap.data().stato) {
-                    dataR.stato = existingSnap.data().stato;
+                if (existingSnap.exists()) {
+                    const existing = existingSnap.data();
+                    // Conserva stato e timestamp originale
+                    dataR.stato = existing.stato || "caricato";
+                    if (existing.timestamp) {
+                        dataR.timestamp = existing.timestamp;
+                    } else {
+                        dataR.timestamp = new Date();
+                    }
                 } else {
                     dataR.stato = "caricato";
+                    dataR.timestamp = new Date();
                 }
                 await setDoc(doc(db, "ricevute", currentRicevutaId), dataR);
                 showToast("✅ Ricevuta aggiornata", "success");
             } else {
                 dataR.stato = "caricato";
+                dataR.timestamp = new Date();
                 await addDoc(collection(db, "ricevute"), dataR);
                 showToast("✅ Ricevuta salvata correttamente", "success");
             }
@@ -271,7 +388,14 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
             // Memorizza l'ID → al salvataggio aggiorna invece di crearne una nuova
             currentRicevutaId = id;
 
-            document.getElementById('f-missione').value = r.missione || '';
+            const missInput = document.getElementById('f-missione');
+            missInput.value = r.missione || '';
+            // Sempre readonly di default quando si carica per modifica
+            missInput.setAttribute('readonly', 'readonly');
+            missInput.style.background = '#e2e8f0';
+            missInput.style.color = 'var(--text-muted)';
+            updateLockButtonVisibility();
+
             document.getElementById('f-data').value = r.data || '';
             document.getElementById('f-nome').value = r.richiedente || '';
             document.getElementById('f-paziente').value = r.paziente || '';
@@ -293,15 +417,17 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
     };
 
     window.loadRicevute = async () => {
+        // Ordine cronologico per data missione (più recenti in alto). Non usa più timestamp di modifica.
         const q = query(
             collection(db, "ricevute"),
-            orderBy("timestamp", "desc"),
+            orderBy("data", "desc"),
             limit(PAGE_SIZE)
         );
 
         const snap = await getDocs(q);
         const tbody = document.querySelector("#ricevuteTable tbody");
         tbody.innerHTML = "";
+        ricevuteLastDoc = null;
 
         snap.forEach((dDoc) => {
             ricevuteLastDoc = dDoc;
@@ -318,7 +444,8 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
             }
 
             const row = `<tr>
-                <td style="font-weight: 700;">${r.missione}</td>
+                <td style="font-weight: 700;">${r.missione || "---"}</td>
+                <td style="white-space: nowrap;">${formatDateIta(r.data)}</td>
                 <td>${r.richiedente || "---"}</td>
                 <td style="font-weight: 600;">${r.metodo || "---"}</td>
                 <td>${getStatusSelect(dDoc.id, stato, "ricevute")}</td>
@@ -331,6 +458,9 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
 
             tbody.insertAdjacentHTML('beforeend', row);
         });
+
+        // Riapplica eventuale filtro ricerca
+        filterRicevuteTable();
     };
 
     window.loadMoreRicevute = async () => {
@@ -338,7 +468,7 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
 
         const q = query(
             collection(db, "ricevute"),
-            orderBy("timestamp", "desc"),
+            orderBy("data", "desc"),
             startAfter(ricevuteLastDoc),
             limit(PAGE_SIZE)
         );
@@ -361,7 +491,8 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
             }
 
             const row = `<tr>
-                <td style="font-weight: 700;">${r.missione}</td>
+                <td style="font-weight: 700;">${r.missione || "---"}</td>
+                <td style="white-space: nowrap;">${formatDateIta(r.data)}</td>
                 <td>${r.richiedente || "---"}</td>
                 <td style="font-weight: 600;">${r.metodo || "---"}</td>
                 <td>${getStatusSelect(dDoc.id, stato, "ricevute")}</td>
@@ -374,6 +505,8 @@ import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from
 
             tbody.insertAdjacentHTML('beforeend', row);
         });
+
+        filterRicevuteTable();
     };
 
     window.deleteRicevuta = async (id) => {
@@ -464,27 +597,59 @@ Pagamento: ${r.metodo}`;
         }
 
         const dataDoc = {
-            missione: missioneId, data: v('data'), paziente: v('paziente'), anni: v('anni'), peso: v('peso'),
-            motivo: v('motivo'), patologia: v('patologia'), notePaziente: v('notePaziente'), partenza: v('partenza'), arrivo: v('arrivo'),
-            pdc: v('pdc'), cell: v('cell'), email: v('email'), medico: v('medico'), infermiere: v('infermiere'), autista: v('autista'), soc1: v('soc1'),
-            soc2: v('soc2'), soc3: v('soc3'), scu: v('scu'), tirocinante: v('tirocinante'),
-            oreSede: v('oreSede'), orePaziente: v('orePaziente'), oreDestinazione: v('oreDestinazione'),
-            mezzo: v('mezzo'), prezzo: v('prezzo'), pagamento: v('pagamento'), dpi: v('dpi'),
-            sede: v('sedeTrasporto'), timestamp: new Date()
+            missione: missioneId,
+            data: v('data'),
+            paziente: v('paziente'),
+            anni: v('anni'),
+            peso: v('peso'),
+            motivo: v('motivo'),
+            patologia: v('patologia'),
+            notePaziente: v('notePaziente'),
+            partenza: v('partenza'),
+            arrivo: v('arrivo'),
+            pdc: v('pdc'),
+            cell: v('cell'),
+            email: v('email'),
+            medico: v('medico'),
+            infermiere: v('infermiere'),
+            autista: v('autista'),
+            soc1: v('soc1'),
+            soc2: v('soc2'),
+            soc3: v('soc3'),
+            scu: v('scu'),
+            tirocinante: v('tirocinante'),
+            oreSede: v('oreSede'),
+            orePaziente: v('orePaziente'),
+            oreDestinazione: v('oreDestinazione'),
+            mezzo: v('mezzo'),
+            prezzo: v('prezzo'),
+            pagamento: v('pagamento'),
+            dpi: v('dpi'),
+            sede: v('sedeTrasporto')
+            // timestamp gestito sotto: non viene sovrascritto in modifica
         };
 
         try {
             if (currentTransportId) {
                 const existingSnap = await getDoc(doc(db, "trasporti", currentTransportId));
-                if (existingSnap.exists() && existingSnap.data().stato) {
-                    dataDoc.stato = existingSnap.data().stato;
+                if (existingSnap.exists()) {
+                    const existing = existingSnap.data();
+                    dataDoc.stato = existing.stato || "caricato";
+                    // Conserva il timestamp originale così non sale in cima
+                    if (existing.timestamp) {
+                        dataDoc.timestamp = existing.timestamp;
+                    } else {
+                        dataDoc.timestamp = new Date();
+                    }
                 } else {
                     dataDoc.stato = "caricato";
+                    dataDoc.timestamp = new Date();
                 }
                 await setDoc(doc(db, "trasporti", currentTransportId), dataDoc);
                 showToast("✅ Trasporto aggiornato", "success");
             } else {
                 dataDoc.stato = "caricato";
+                dataDoc.timestamp = new Date();
                 await addDoc(collection(db, "trasporti"), dataDoc);
                 showToast("✅ Salvato nell'archivio", "success");
             }
@@ -551,15 +716,17 @@ Pagamento: ${r.metodo}`;
     };
 
     window.loadArchive = async () => {
+        // Ordine cronologico per data missione (più recenti in alto). Non usa più timestamp di modifica.
         const q = query(
             collection(db, "trasporti"),
-            orderBy("timestamp", "desc"),
+            orderBy("data", "desc"),
             limit(PAGE_SIZE)
         );
 
         const snap = await getDocs(q);
         const tbody = document.querySelector("#archiveTable tbody");
         tbody.innerHTML = "";
+        archiveLastDoc = null;
 
         snap.forEach((dDoc) => {
             archiveLastDoc = dDoc;
@@ -576,7 +743,7 @@ Pagamento: ${r.metodo}`;
             }
 
             const row = `<tr>
-                <td style="font-weight: 700; color: var(--emergency-red);">${data.missione}</td>
+                <td style="font-weight: 700; color: var(--emergency-red);">${data.missione || "---"}</td>
                 <td style="white-space: nowrap;">${formatDateIta(data.data)}</td>
                 <td>${data.sede || "---"}</td>
                 <td>${getStatusSelect(dDoc.id, stato, "trasporti")}</td>
@@ -589,6 +756,8 @@ Pagamento: ${r.metodo}`;
 
             tbody.insertAdjacentHTML('beforeend', row);
         });
+
+        filterArchiveTable();
     };
 
     window.downloadRicevutaPDF = async (id) => {
@@ -668,7 +837,7 @@ Pagamento: ${r.metodo}`;
 
         const q = query(
             collection(db, "trasporti"),
-            orderBy("timestamp", "desc"),
+            orderBy("data", "desc"),
             startAfter(archiveLastDoc),
             limit(PAGE_SIZE)
         );
@@ -691,7 +860,7 @@ Pagamento: ${r.metodo}`;
             }
 
             const row = `<tr>
-                <td style="font-weight: 700; color: var(--emergency-red);">${data.missione}</td>
+                <td style="font-weight: 700; color: var(--emergency-red);">${data.missione || "---"}</td>
                 <td style="white-space: nowrap;">${formatDateIta(data.data)}</td>
                 <td>${data.sede || "---"}</td>
                 <td>${getStatusSelect(dDoc.id, stato, "trasporti")}</td>
@@ -704,6 +873,8 @@ Pagamento: ${r.metodo}`;
 
             tbody.insertAdjacentHTML('beforeend', row);
         });
+
+        filterArchiveTable();
     };
 
     window.downloadPDF = async (id) => {
@@ -786,28 +957,29 @@ Pagamento: ${r.metodo}`;
                     </tr>
                 </table>
 
-                <div style="margin-top: 20px;">
-                    <table style="width: 100%; text-align: center; border-spacing: 10px;">
+                <div style="margin-top: 12px;">
+                    <table style="width: 100%; text-align: center; border-spacing: 8px;">
                         <tr>
-                            <td style="background: #f1f3f5; padding: 12px; border-radius: 8px; width: 33%;">
+                            <td style="background: #f1f3f5; padding: 10px; border-radius: 8px; width: 33%;">
                                 <span style="font-size: 10px; color: #666; text-transform: uppercase;">In Sede</span><br>
-                                <b style="font-size: 16px;">${f(d.oreSede)}</b>
+                                <b style="font-size: 15px;">${f(d.oreSede)}</b>
                             </td>
-                            <td style="background: #f1f3f5; padding: 12px; border-radius: 8px; width: 33%;">
+                            <td style="background: #f1f3f5; padding: 10px; border-radius: 8px; width: 33%;">
                                 <span style="font-size: 10px; color: #666; text-transform: uppercase;">Dal Paziente</span><br>
-                                <b style="font-size: 16px;">${f(d.orePaziente)}</b>
+                                <b style="font-size: 15px;">${f(d.orePaziente)}</b>
                             </td>
-                            <td style="background: #f1f3f5; padding: 12px; border-radius: 8px; width: 33%;">
+                            <td style="background: #f1f3f5; padding: 10px; border-radius: 8px; width: 33%;">
                                 <span style="font-size: 10px; color: #666; text-transform: uppercase;">Arrivo Dest.</span><br>
-                                <b style="font-size: 16px;">${f(d.oreDestinazione)}</b>
+                                <b style="font-size: 15px;">${f(d.oreDestinazione)}</b>
                             </td>
                         </tr>
                     </table>
                 </div>
 
-<div style="margin-top: 20px; border-top: 1px dashed #ccc; padding-top: 15px; font-size: 11px; color: #444; line-height: 1.4;">
+<div style="margin-top: 12px; border-top: 1px dashed #ccc; padding-top: 10px; font-size: 10.5px; color: #444; line-height: 1.35;">
     <b style="color: #000;">NOTE IMPORTANTI PER L'EQUIPAGGIO:</b>
-    <ul style="margin: 8px 0; padding-left: 15px;">
+    <ul style="margin: 6px 0; padding-left: 15px;">
+        <li><b>Orari / Accesso sede:</b> Gli autisti soccorritori che partono per servizio di trasporto prima delle ore 8:00 e che rientrano eventualmente da un trasporto dopo le ore 16:00 devono richiedere al presidente del comitato il codice di accesso per aprire la sede.</li>
         <li><b>Dotazione:</b> Obbligatoria divisa completa e scarpe antinfortunistiche, per i tirocinanti scarpe antinfortunistiche e in mancanza di abbigliamento pettorina CRI.</li>
         <li><b>Check-list:</b> Da effettuare sul mezzo tassativamente prima della partenza.</li>
         <li><b>Tariffazione:</b> Dopo la 1ª ora, aggiungere €20,00 per ogni ora di attesa al totale. Se superata la 3 ora, dalla 4 ora in poi aggiungere 25,00€.</li>
@@ -892,6 +1064,7 @@ Pagamento: ${r.metodo}`;
 *Incontro in sede:* ${v('oreSede')}
 *Arrivo dal paziente:* ${v('orePaziente')}
 *Arrivo a destinazione:* ${v('oreDestinazione')}
+*Nota orari:* Gli autisti soccorritori che partono per servizio di trasporto prima delle ore 8:00 e che rientrano eventualmente da un trasporto dopo le ore 16:00 devono richiedere al presidente del comitato il codice di accesso per aprire la sede.
 
 *LOGISTICA & PREZZO*
 ─────────────
